@@ -1,11 +1,35 @@
 #include <cctype>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <unordered_map>
 
+const std::string DATA_FILE = "data.txt";
+
+void save(const std::unordered_map<std::string, std::string>& store) {
+    std::ofstream out(DATA_FILE);
+    for (const auto& pair : store) {
+        out << pair.first << " " << pair.second << "\n";
+    }
+}
+
+void load(std::unordered_map<std::string, std::string>& store) {
+    std::ifstream in(DATA_FILE);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream parts(line);
+        std::string key, value;
+        parts >> key;
+        std::getline(parts >> std::ws, value);
+        if (!key.empty()) store[key] = value;
+    }
+}
+
 int main() {
     std::unordered_map<std::string, std::string> store;
+    load(store);
+
     std::string line;
     std::cout << "Mini Redis. Commands: SET, GET, DELETE, EXIT\n";
 
@@ -26,13 +50,16 @@ int main() {
             break;
         } else if (cmd == "SET" && !key.empty() && !value.empty()) {
             store[key] = value;
+            save(store);
             std::cout << "OK\n";
         } else if (cmd == "GET" && !key.empty()) {
             auto it = store.find(key);
             if (it == store.end()) std::cout << "(nil)\n";
             else std::cout << it->second << "\n";
         } else if (cmd == "DELETE" && !key.empty()) {
-            std::cout << store.erase(key) << "\n";
+            size_t removed = store.erase(key);
+            save(store);
+            std::cout << removed << "\n";
         } else if (!cmd.empty()) {
             std::cout << "ERROR: use SET key value, GET key, DELETE key or EXIT\n";
         }
