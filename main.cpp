@@ -1,4 +1,5 @@
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -6,12 +7,20 @@
 #include <unordered_map>
 
 const std::string DATA_FILE = "data.txt";
+const std::string TEMP_FILE = "data.txt.tmp";
 
-void save(const std::unordered_map<std::string, std::string>& store) {
-    std::ofstream out(DATA_FILE);
-    for (const auto& pair : store) {
-        out << pair.first << " " << pair.second << "\n";
+bool save(const std::unordered_map<std::string, std::string>& store) {
+    {
+        std::ofstream out(TEMP_FILE);
+        for (const auto& pair : store) {
+            out << pair.first << " " << pair.second << "\n";
+        }
+        out.flush();
+        if (!out) return false;
     }
+    std::error_code ec;
+    std::filesystem::rename(TEMP_FILE, DATA_FILE, ec);
+    return !ec;
 }
 
 void load(std::unordered_map<std::string, std::string>& store) {
@@ -50,16 +59,16 @@ int main() {
             break;
         } else if (cmd == "SET" && !key.empty() && !value.empty()) {
             store[key] = value;
-            save(store);
-            std::cout << "OK\n";
+            if (save(store)) std::cout << "OK\n";
+            else std::cout << "ERROR: could not save data\n";
         } else if (cmd == "GET" && !key.empty()) {
             auto it = store.find(key);
             if (it == store.end()) std::cout << "(nil)\n";
             else std::cout << it->second << "\n";
         } else if (cmd == "DELETE" && !key.empty()) {
             size_t removed = store.erase(key);
-            save(store);
-            std::cout << removed << "\n";
+            if (save(store)) std::cout << removed << "\n";
+            else std::cout << "ERROR: could not save data\n";
         } else if (!cmd.empty()) {
             std::cout << "ERROR: use SET key value, GET key, DELETE key or EXIT\n";
         }
