@@ -7,10 +7,11 @@ const std::string DATA_FILE = "data.txt";
 
 int main() {
     Store store;
+    Expiry expiry;
     load(store, DATA_FILE);
 
     std::string line;
-    std::cout << "Mini Redis. Commands: SET, GET, DELETE, EXIT\n";
+    std::cout << "Mini Redis. Commands: SET, GET, DELETE, EXPIRE, TTL, EXIT\n";
 
     while (true) {
         std::cout << "> ";
@@ -18,14 +19,14 @@ int main() {
 
         bool changed = false;
         bool quit = false;
-        std::string reply = execute(store, line, changed, quit);
-        if (quit) break;
+        std::string reply = execute(store, expiry, line, changed, quit, now_seconds());
 
         if (changed && !save(store, DATA_FILE)) {
             std::cout << "ERROR: could not save data\n";
-            continue;
+        } else if (!reply.empty()) {
+            std::cout << reply << "\n";
         }
-        if (!reply.empty()) std::cout << reply << "\n";
+        if (quit) break;
     }
     return 0;
 }
