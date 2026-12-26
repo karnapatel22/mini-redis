@@ -12,17 +12,27 @@ using Store = std::unordered_map<std::string, std::string>;
 // key -> the moment (in seconds since 1970) when that key expires
 using Expiry = std::unordered_map<std::string, long long>;
 
+// First line of the data file. Its absence means the old file format.
+inline const std::string FILE_HEADER = "MINIREDIS 2";
+
 inline long long now_seconds() {
     using namespace std::chrono;
     return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
 }
 
-inline bool save(const Store& store, const std::string& path) {
+// File format, one line per key:   key expiry value
+// expiry is a number, or "-" when the key never expires.
+inline bool save(const Store& store, const Expiry& expiry, const std::string& path) {
     const std::string temp = path + ".tmp";
     {
         std::ofstream out(temp);
+        out << FILE_HEADER << "\n";
         for (const auto& pair : store) {
-            out << pair.first << " " << pair.second << "\n";
+            out << pair.first << " ";
+            auto it = expiry.find(pair.first);
+            if (it == expiry.end()) out << "-";
+            else out << it->second;
+            out << " " << pair.second << "\n";
         }
         out.flush();
         if (!out) return false;
@@ -32,15 +42,40 @@ inline bool save(const Store& store, const std::string& path) {
     return !ec;
 }
 
-inline void load(Store& store, const std::string& path) {
+inline void load(Store& store, Expiry& expiry, const std::string& path) {
     std::ifstream in(path);
     std::string line;
-    while (std::getline(in, line)) {
+    bool have_line = static_cast<bool>(std::getline(in, line));
+
+    bool new_format = false;
+    if (have_line && line == FILE_HEADER) {
+        new_format = true;
+        have_line = static_cast<bool>(std::getline(in, line));
+    }
+
+    while (have_line) {
         std::istringstream parts(line);
         std::string key, value;
         parts >> key;
-        std::getline(parts >> std::ws, value);
-        if (!key.empty()) store[key] = value;
+        if (!key.empty()) {
+            if (new_format) {
+                std::string when;
+                parts >> when;
+                std::getline(parts >> std::ws, value);
+                store[key] = value;
+                if (when != "-") {
+                    try {
+                        expiry[key] = std::stoll(when);
+                    } catch (...) {
+                        // a damaged expiry number: keep the key, ignore the expiry
+                    }
+                }
+            } else {
+                std::getline(parts >> std::ws, value);
+                store[key] = value;
+            }
+        }
+        have_line = static_cast<bool>(std::getline(in, line));
     }
 }
 
@@ -111,6 +146,7 @@ inline std::string execute(Store& store, Expiry& expiry, const std::string& line
         }
         if (store.find(key) == store.end()) return "0";
         expiry[key] = now + seconds;
+        changed = true;  // the expiry time is saved in the data file now
         return "1";
     }
     if (cmd == "TTL" && !key.empty()) {

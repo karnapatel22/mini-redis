@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -54,17 +55,40 @@ int main() {
     execute(s, e, "EXIT", changed, quit, 1000);
     check("EXIT asks the program to quit", quit ? "yes" : "no", "yes");
 
+    // ---- saving and loading, including expiry times ----
     const std::string path = "test_data.txt";
     Store original;
+    Expiry original_expiry;
     original["name"] = "Karna";
     original["city"] = "New Delhi";
-    check("save succeeds", save(original, path) ? "yes" : "no", "yes");
+    original["token"] = "abc def";
+    original_expiry["token"] = 5000;
+    check("save succeeds",
+          save(original, original_expiry, path) ? "yes" : "no", "yes");
 
     Store loaded;
-    load(loaded, path);
-    check("load restores every key", std::to_string(loaded.size()), "2");
+    Expiry loaded_expiry;
+    load(loaded, loaded_expiry, path);
+    check("load restores every key", std::to_string(loaded.size()), "3");
     check("load restores a simple value", loaded["name"], "Karna");
     check("load keeps spaces in a value", loaded["city"], "New Delhi");
+    check("load restores an expiry time",
+          std::to_string(loaded_expiry["token"]), "5000");
+    check("a key saved without expiry has none",
+          std::to_string(loaded_expiry.count("name")), "0");
+    std::remove(path.c_str());
+
+    // ---- the old file format must still load ----
+    {
+        std::ofstream old_file(path);
+        old_file << "name Karna\n" << "age 25 years\n";
+    }
+    Store legacy;
+    Expiry legacy_expiry;
+    load(legacy, legacy_expiry, path);
+    check("an old-format file still loads", legacy["name"], "Karna");
+    check("old format keeps a value that starts with a number",
+          legacy["age"], "25 years");
     std::remove(path.c_str());
 
     // ---- key expiry: the clock is passed in, so we can "travel in time" ----
@@ -93,11 +117,18 @@ int main() {
 
     execute(t, te, "SET temp 1", changed, quit, 3000);
     execute(t, te, "EXPIRE temp 5", changed, quit, 3000);
-    check("EXPIRE alone does not change the saved data",
-          changed ? "yes" : "no", "no");
+    check("EXPIRE changes the saved data", changed ? "yes" : "no", "yes");
     execute(t, te, "GET temp", changed, quit, 3005);
     check("removing an expired key marks the data as changed",
           changed ? "yes" : "no", "yes");
+
+    // ---- a key that expired while the program was closed ----
+    Store lt;
+    Expiry lte;
+    lt["old"] = "x";
+    lte["old"] = 100;
+    check("a key whose time passed is removed at the next command",
+          run(lt, lte, "GET old", 200), "(nil)");
 
     if (failures == 0) {
         std::cout << "\nAll tests passed.\n";

@@ -8,7 +8,7 @@ const std::string DATA_FILE = "data.txt";
 int main() {
     Store store;
     Expiry expiry;
-    load(store, DATA_FILE);
+    load(store, expiry, DATA_FILE);
 
     std::string line;
     std::cout << "Mini Redis. Commands: SET, GET, DELETE, EXPIRE, TTL, EXIT\n";
@@ -21,7 +21,7 @@ int main() {
         bool quit = false;
         std::string reply = execute(store, expiry, line, changed, quit, now_seconds());
 
-        if (changed && !save(store, DATA_FILE)) {
+        if (changed && !save(store, expiry, DATA_FILE)) {
             std::cout << "ERROR: could not save data\n";
         } else if (!reply.empty()) {
             std::cout << reply << "\n";
