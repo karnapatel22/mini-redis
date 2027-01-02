@@ -1,16 +1,29 @@
 // Mini Redis server: clients connect over TCP and send one command per line.
+// Every client gets its own thread, so several clients can be served at once.
 // Windows version (uses Winsock).
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <atomic>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include "redis.hpp"
 
 const std::string DATA_FILE = "data.txt";
 const unsigned short PORT = 6380;
 const size_t MAX_LINE = 64 * 1024;
+
+std::mutex store_mutex;              // protects the store, the expiry map and data.txt
+std::mutex log_mutex;                // keeps printed lines from mixing together
+std::atomic<int> active_clients{0};  // how many clients are connected right now
+
+void log_line(const std::string& message) {
+    std::lock_guard<std::mutex> lock(log_mutex);
+    std::cout << message << "\n";
+}
 
 // send() may send only part of the data, so keep sending until it is all gone.
 bool send_all(SOCKET s, const std::string& text) {
@@ -24,6 +37,7 @@ bool send_all(SOCKET s, const std::string& text) {
 }
 
 // Talks to one connected client until it disconnects or sends EXIT.
+// This runs in its own thread, one thread per client.
 void serve_client(SOCKET client, Store& store, Expiry& expiry) {
     std::string pending;  // bytes received but not yet a complete line
     char buffer[1024];
@@ -40,14 +54,18 @@ void serve_client(SOCKET client, Store& store, Expiry& expiry) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;  // ignore blank lines
 
-            bool changed = false;
+            std::string reply;
             bool quit = false;
-            std::string reply =
-                execute(store, expiry, line, changed, quit, now_seconds());
+            {
+                // Only one thread at a time may touch the data.
+                std::lock_guard<std::mutex> lock(store_mutex);
+                bool changed = false;
+                reply = execute(store, expiry, line, changed, quit, now_seconds());
+                if (changed && !save(store, expiry, DATA_FILE)) {
+                    reply = "ERROR: could not save data";
+                }
+            }  // the lock is released here, before we talk to the network
 
-            if (changed && !save(store, expiry, DATA_FILE)) {
-                reply = "ERROR: could not save data";
-            }
             if (quit) {
                 send_all(client, "BYE\n");
                 return;
@@ -103,19 +121,25 @@ int main() {
         return 1;
     }
 
-    std::cout << "Mini Redis server listening on 127.0.0.1:" << PORT
-              << " (press Ctrl + C to stop)\n";
+    log_line("Mini Redis server listening on 127.0.0.1:" + std::to_string(PORT) +
+             " (press Ctrl + C to stop)");
 
     while (true) {
         SOCKET client = accept(listener, nullptr, nullptr);
         if (client == INVALID_SOCKET) {
-            std::cout << "accept failed: " << WSAGetLastError() << "\n";
+            log_line("accept failed: " + std::to_string(WSAGetLastError()));
             break;
         }
-        std::cout << "Client connected\n";
-        serve_client(client, store, expiry);
-        closesocket(client);
-        std::cout << "Client disconnected\n";
+
+        // One thread per client. detach() lets it run on its own until the client leaves.
+        std::thread([client, &store, &expiry]() {
+            int count = ++active_clients;
+            log_line("Client connected (" + std::to_string(count) + " connected)");
+            serve_client(client, store, expiry);
+            closesocket(client);
+            count = --active_clients;
+            log_line("Client disconnected (" + std::to_string(count) + " connected)");
+        }).detach();
     }
 
     closesocket(listener);
